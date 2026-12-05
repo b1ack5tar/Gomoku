@@ -2,6 +2,7 @@ var ROWS = 15;
 var COLS = 15;
 var CELL = 42;
 var PADDING = 21;
+var BOARD_SIZE = PADDING * 2 + (COLS - 1) * CELL;
 var RADIUS = 16;
 var READ_LIMIT = 30;
 var GAME_LIMIT = 10 * 60;
@@ -14,11 +15,11 @@ var AI_PATTERNS = [
   { regex: /xxxxx/, score: 200000 },
   { regex: /_xxxx_/, score: 50000 },
   { regex: /xxxx_|_xxxx|xxx_x|xx_xx|x_xxx/, score: 18000 },
-  { regex: /_xxx_/, score: 6000 },
+  { regex: /__xxx_|_xxx__/, score: 6000 },
   { regex: /_xx_x_|_x_xx_/, score: 4500 },
-  { regex: /xx__x|x__xx|xxx__|__xxx|xx_x_|_x_xx|x_xx_|_xx_x/, score: 1600 },
+  { regex: /_xxx_|xx__x|x__xx|xxx__|__xxx|xx_x_|_x_xx|x_xx_|_xx_x/, score: 1600 },
   { regex: /_xx_|_x_x_/, score: 260 },
-  { regex: /xx___|___xx|x_x__|__x_x|x__x_/, score: 90 }
+  { regex: /xx___|___xx|x_x__|__x_x|x__x_|_x__x/, score: 90 }
 ];
 
 var board = [];
@@ -36,8 +37,7 @@ var aiPlayer = WHITE_PLAYER;
 
 var gameSeconds = GAME_LIMIT;
 var readSeconds = READ_LIMIT;
-var gameTimerHandle = null;
-var readTimerHandle = null;
+var matchTimerHandle = null;
 var aiMoveHandle = null;
 var undoAnimationHandle = null;
 var timersStarted = false;
@@ -154,6 +154,16 @@ function clearUndoAnimation() {
   isUndoAnimating = false;
 }
 
+function isModalOpen() {
+  return !modalOverlay.classList.contains('hidden');
+}
+
+function resumeAiIfNeeded() {
+  if (!isModalOpen() && isAiTurn() && !gameOver && !isAiThinking && !isUndoAnimating) {
+    scheduleAiMove();
+  }
+}
+
 function updateAppScale() {
   if (!appShell || !appStage || !appContainer) {
     return;
@@ -245,13 +255,39 @@ function renderTimers() {
 }
 
 function stopTimers() {
-  if (gameTimerHandle !== null) {
-    clearInterval(gameTimerHandle);
-    gameTimerHandle = null;
+  if (matchTimerHandle !== null) {
+    clearInterval(matchTimerHandle);
+    matchTimerHandle = null;
   }
-  if (readTimerHandle !== null) {
-    clearInterval(readTimerHandle);
-    readTimerHandle = null;
+}
+
+function tickMatchTimer() {
+  if (gameMode !== 'match' || !timersStarted || gameOver) {
+    stopTimers();
+    return;
+  }
+
+  if (!inReadMode) {
+    if (gameSeconds > 0) {
+      gameSeconds--;
+      if (gameSeconds <= 0) {
+        gameSeconds = 0;
+        inReadMode = true;
+        readSeconds = READ_LIMIT;
+      }
+    } else {
+      inReadMode = true;
+      readSeconds = READ_LIMIT;
+    }
+    renderTimers();
+    return;
+  }
+
+  readSeconds--;
+  renderTimers();
+
+  if (readSeconds <= 0) {
+    onTimeout();
   }
 }
 
@@ -261,31 +297,7 @@ function resumeTimers() {
   }
 
   stopTimers();
-
-  gameTimerHandle = setInterval(function() {
-    if (!inReadMode && gameSeconds > 0) {
-      gameSeconds--;
-      if (gameSeconds <= 0) {
-        gameSeconds = 0;
-        inReadMode = true;
-        readSeconds = READ_LIMIT;
-      }
-    }
-    renderTimers();
-  }, 1000);
-
-  readTimerHandle = setInterval(function() {
-    if (!inReadMode) {
-      return;
-    }
-
-    readSeconds--;
-    renderTimers();
-
-    if (readSeconds <= 0) {
-      onTimeout();
-    }
-  }, 1000);
+  matchTimerHandle = setInterval(tickMatchTimer, 1000);
 }
 
 function resetAllTimers() {
@@ -309,10 +321,11 @@ function resetReadTimer() {
   }
   readSeconds = READ_LIMIT;
   renderTimers();
+  resumeTimers();
 }
 
 function onTimeout() {
-  if (gameMode !== 'match') {
+  if (gameMode !== 'match' || gameOver) {
     return;
   }
 
@@ -332,11 +345,10 @@ function updateModeUI() {
   modeCasualBtn.classList.toggle('active', gameMode === 'casual');
   modeMatchBtn.classList.toggle('active', gameMode === 'match');
   battleConfigBtn.classList.toggle('active', gameMode === 'casual' && battleMode === 'ai');
-  modeMatchBtn.disabled = isBoardBusy();
 }
 
 function updateUndoBtn() {
-  undoBtn.disabled = gameMode === 'match' || moveRecords.length === 0 || isUndoAnimating;
+  undoBtn.disabled = gameMode === 'match' || getUndoStepCount() === 0 || isUndoAnimating;
 }
 
 function updateHintBtn() {
@@ -345,10 +357,12 @@ function updateHintBtn() {
 
 function updateBattleConfigBtn() {
   battleConfigBtn.textContent = gameMode === 'match' ? '比赛仅双人' : '对战设置';
-  battleConfigBtn.disabled = gameMode === 'match' || isBoardBusy();
+  battleConfigBtn.disabled = gameMode === 'match' || isUndoAnimating;
 }
 
 function updateActionButtons() {
+  modeMatchBtn.disabled = isUndoAnimating;
+  restartBtn.disabled = isUndoAnimating;
   updateUndoBtn();
   updateHintBtn();
   updateBattleConfigBtn();
@@ -367,7 +381,7 @@ function setGameMode(mode) {
   if (mode !== 'casual' && mode !== 'match') {
     return;
   }
-  if (gameMode === mode) {
+  if (gameMode === mode || isUndoAnimating) {
     return;
   }
 
@@ -414,7 +428,7 @@ function openAiSideModal() {
 }
 
 function openBattleModeModal() {
-  if (gameMode === 'match' || isBoardBusy()) {
+  if (gameMode === 'match' || isUndoAnimating) {
     return;
   }
 
@@ -497,8 +511,22 @@ function toggleMoveNumbers() {
   drawBoard();
 }
 
+function syncCanvasResolution() {
+  var dpr = Math.min(window.devicePixelRatio || 1, 3);
+  var targetWidth = Math.round(BOARD_SIZE * dpr);
+  var targetHeight = Math.round(BOARD_SIZE * dpr);
+
+  if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+  }
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
 function drawBoard() {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  syncCanvasResolution();
+  ctx.clearRect(0, 0, BOARD_SIZE, BOARD_SIZE);
   drawCoordinates();
   drawGrid();
   drawStarPoints();
@@ -733,8 +761,13 @@ function updateTurnPanel() {
 
   if (gameOver) {
     setFinishedPieceIcon(finishedWinner);
-    playerNameEl.textContent = '已结束';
-    playerActionEl.textContent = isAiMode() ? '人机对局完成' : '对局完成';
+    if (finishedWinner === 0) {
+      playerNameEl.textContent = '平 局';
+      playerActionEl.textContent = '棋逢对手';
+    } else {
+      playerNameEl.textContent = '已结束';
+      playerActionEl.textContent = isAiMode() ? '人机对局完成' : '对局完成';
+    }
   } else if (isUndoAnimating) {
     setActivePieceIcon(currentPlayer);
     playerNameEl.textContent = isAiMode() ? getPlayerLabel(currentPlayer) : getPlayerSideName(currentPlayer);
@@ -755,6 +788,11 @@ function updateTurnPanel() {
 }
 
 function showModal(icon, title, message, confirmText, showCancel, onConfirm, onCancel, allowClose) {
+  clearAiMove();
+  if (document.activeElement && typeof document.activeElement.blur === 'function') {
+    document.activeElement.blur();
+  }
+
   modalIcon.textContent = icon;
   modalTitle.textContent = title;
   modalMessage.textContent = message;
@@ -825,6 +863,9 @@ function getUndoStepCount() {
   if (moveRecords.length === 0) {
     return 0;
   }
+  if (moveRecords.length === 1 && moveRecords[0].player === aiPlayer) {
+    return 0;
+  }
   if (moveRecords[moveRecords.length - 1].player === aiPlayer && moveRecords.length > 1) {
     return 2;
   }
@@ -862,6 +903,7 @@ function renderUndoState() {
 function finishUndoTransition() {
   clearUndoAnimation();
   renderUndoState();
+  resumeAiIfNeeded();
 }
 
 function setGameFinishedState(winner) {
@@ -894,7 +936,7 @@ function animateUndoMoves(count) {
 }
 
 function undoMove() {
-  if (gameMode === 'match') {
+  if (gameMode === 'match' || isUndoAnimating) {
     return;
   }
 
@@ -925,6 +967,7 @@ function undoMove() {
 
   rollbackMoves(undoSteps);
   renderUndoState();
+  resumeAiIfNeeded();
 }
 
 function initBoard() {
@@ -966,8 +1009,6 @@ function endGameWithWinner(player) {
 
 function endGameAsDraw() {
   setGameFinishedState(0);
-  playerNameEl.textContent = '平 局';
-  playerActionEl.textContent = '棋逢对手';
   showResultModal('🤝', '平  局', '双方势均力敌，再战一局？');
 }
 
@@ -1204,7 +1245,7 @@ function getAiThinkDelay() {
 }
 
 function scheduleAiMove() {
-  if (!isAiTurn() || gameOver) {
+  if (!isAiTurn() || gameOver || isModalOpen()) {
     syncCanvasLock();
     return;
   }
@@ -1216,7 +1257,7 @@ function scheduleAiMove() {
   aiMoveHandle = setTimeout(function() {
     aiMoveHandle = null;
 
-    if (!isAiTurn() || gameOver) {
+    if (!isAiTurn() || gameOver || isModalOpen()) {
       isAiThinking = false;
       updateTurnPanel();
       return;
@@ -1236,12 +1277,27 @@ function scheduleAiMove() {
 
 function getBoardPoint(event) {
   var rect = canvas.getBoundingClientRect();
-  var scaleX = canvas.width / rect.width;
-  var scaleY = canvas.height / rect.height;
-  var x = (event.clientX - rect.left) * scaleX;
-  var y = (event.clientY - rect.top) * scaleY;
-  var col = Math.round((x - PADDING) / CELL);
-  var row = Math.round((y - PADDING) / CELL);
+  if (
+    rect.width <= 0 ||
+    rect.height <= 0 ||
+    canvas.offsetWidth <= 0 ||
+    canvas.offsetHeight <= 0 ||
+    canvas.clientWidth <= 0 ||
+    canvas.clientHeight <= 0
+  ) {
+    return null;
+  }
+
+  var scaleX = rect.width / canvas.offsetWidth;
+  var scaleY = rect.height / canvas.offsetHeight;
+  var contentLeft = rect.left + canvas.clientLeft * scaleX;
+  var contentTop = rect.top + canvas.clientTop * scaleY;
+  var contentWidth = canvas.clientWidth * scaleX;
+  var contentHeight = canvas.clientHeight * scaleY;
+  var x = (event.clientX - contentLeft) * (BOARD_SIZE / contentWidth);
+  var y = (event.clientY - contentTop) * (BOARD_SIZE / contentHeight);
+  var col = Math.round((x - PADDING) / CELL) || 0;
+  var row = Math.round((y - PADDING) / CELL) || 0;
 
   if (col < 0 || col >= COLS || row < 0 || row >= ROWS) {
     return null;
@@ -1277,6 +1333,10 @@ function handleHintMove() {
 }
 
 function handleRestart() {
+  if (isUndoAnimating) {
+    return;
+  }
+
   if (isGameInProgress()) {
     showDiscardCurrentGameModal('确认重新开始', '重新开始会丢失当前对局，是否继续？', function() {
       restartCurrentGame();
@@ -1295,6 +1355,7 @@ function handleModalConfirm() {
   if (action) {
     action();
   }
+  resumeAiIfNeeded();
 }
 
 function handleModalCancel() {
@@ -1304,6 +1365,7 @@ function handleModalCancel() {
   if (action) {
     action();
   }
+  resumeAiIfNeeded();
 }
 
 function handleModalClose() {
@@ -1311,6 +1373,7 @@ function handleModalClose() {
     return;
   }
   hideModal();
+  resumeAiIfNeeded();
 }
 
 function handleModalOverlayClick(event) {
@@ -1318,14 +1381,21 @@ function handleModalOverlayClick(event) {
     return;
   }
   hideModal();
+  resumeAiIfNeeded();
 }
 
 function handleModalKeydown(event) {
-  if (event.key !== 'Escape' || modalOverlay.classList.contains('hidden') || !modalAllowClose) {
+  if (event.key !== 'Escape' || !isModalOpen() || !modalAllowClose) {
     return;
   }
   event.preventDefault();
   hideModal();
+  resumeAiIfNeeded();
+}
+
+function handleResize() {
+  updateAppScale();
+  drawBoard();
 }
 
 function handleBeforeUnload() {
@@ -1351,7 +1421,7 @@ modalCancelBtn.addEventListener('click', handleModalCancel);
 modalCloseBtn.addEventListener('click', handleModalClose);
 modalOverlay.addEventListener('click', handleModalOverlayClick);
 window.addEventListener('keydown', handleModalKeydown);
-window.addEventListener('resize', updateAppScale);
+window.addEventListener('resize', handleResize);
 window.addEventListener('load', updateAppScale);
 window.addEventListener('beforeunload', handleBeforeUnload);
 
