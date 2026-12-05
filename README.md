@@ -4,6 +4,10 @@
 
 这个项目本身没有复杂背景，主要是闲着无事时让 AI 顺手写的，一个用来刷刷 commit、也顺便验证多 Agent 协作体验的小项目。实际使用的 Agent 组合是 `OpenCode + Codex + Claude Code`。
 
+## 在线试玩
+
+直接通过 GitHub Pages 访问：https://b1ack5tar.github.io/Gomoku/
+
 ## 项目特点
 
 - 原生前端实现，无框架、无构建工具
@@ -54,10 +58,9 @@
 
 ## 运行方式
 
-项目是纯静态页面，直接启动一个本地 HTTP 服务即可。
+项目是纯静态页面，在仓库根目录直接启动一个本地 HTTP 服务即可。
 
 ```bash
-cd gomoku
 python3 -m http.server 8000
 ```
 
@@ -71,13 +74,13 @@ http://localhost:8000
 
 ```text
 .
+├── .nojekyll
+├── LICENSE
 ├── README.md
-├── AGENTS.md
-└── gomoku
-    ├── favicon.svg
-    ├── index.html
-    ├── script.js
-    └── styles.css
+├── favicon.svg
+├── index.html
+├── script.js
+└── styles.css
 ```
 
 ## 主要交互
@@ -109,7 +112,7 @@ http://localhost:8000
 可以用 Node 做一次脚本语法检查：
 
 ```bash
-node --check gomoku/script.js
+node --check script.js
 ```
 
 ## 适用场景
